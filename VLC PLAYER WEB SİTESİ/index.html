@@ -1,0 +1,631 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>VLC IPTV Panel - Professional</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://cdn.jsdelivr.net/npm/hls.js@1.4.0/dist/hls.min.js"></script>
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+
+    <style>
+        :root { 
+            --vlc-orange: #ff8800; 
+            --panel-bg: #090b10;
+            --card-bg: #161922; 
+        }
+        body { 
+            background-color: var(--panel-bg); 
+            color: #e5e7eb; 
+            overflow: hidden; 
+            font-family: 'Inter', sans-serif; 
+        }
+        
+        .sidebar-item.active {
+            background: rgba(255, 136, 0, 0.1);
+            border-left: 4px solid var(--vlc-orange);
+            color: white;
+        }
+
+        .custom-scroll::-webkit-scrollbar { width: 6px; }
+        .custom-scroll::-webkit-scrollbar-thumb { background: #2a2e3b; border-radius: 10px; }
+        
+        .video-glow {
+            box-shadow: 0 0 50px -12px rgba(255, 136, 0, 0.2);
+        }
+        
+        .channel-card:hover {
+            transform: translateY(-5px);
+            background: rgba(255, 255, 255, 0.08);
+        }
+
+        .logo-container img {
+            max-width: 80%;
+            max-height: 80%;
+            object-fit: contain;
+        }
+
+        /* Fake Fullscreen / Cinema Mode */
+        .cinema-mode {
+            position: fixed !important;
+            top: 0 !important;
+            left: 0 !important;
+            width: 100vw !important;
+            height: 100vh !important;
+            z-index: 9999 !important;
+            background: black !important;
+            max-width: none !important;
+            border-radius: 0 !important;
+            margin: 0 !important;
+        }
+
+        .cinema-mode video {
+            height: 100vh !important;
+        }
+
+        .progress-container {
+            height: 4px;
+            cursor: pointer;
+            transition: height 0.2s ease;
+        }
+        .progress-container:hover {
+            height: 8px;
+        }
+        .progress-bar-inner {
+            height: 100%;
+            width: 0%;
+            background: var(--vlc-orange);
+            position: relative;
+            transition: width 0.1s linear;
+        }
+        .progress-handle {
+            position: absolute;
+            right: -6px;
+            top: 50%;
+            transform: translateY(-50%) scale(0);
+            width: 12px;
+            height: 12px;
+            background: white;
+            border-radius: 50%;
+            transition: transform 0.2s ease;
+            box-shadow: 0 0 10px rgba(0,0,0,0.5);
+        }
+        .progress-container:hover .progress-handle {
+            transform: translateY(-50%) scale(1);
+        }
+
+        @keyframes fadeIn {
+            from { opacity: 0; transform: scale(0.95); }
+            to { opacity: 1; transform: scale(1); }
+        }
+        .error-animation {
+            animation: fadeIn 0.3s ease-out forwards;
+        }
+    </style>
+</head>
+<body class="h-screen flex">
+
+    <!-- SIDEBAR -->
+    <aside id="main-sidebar" class="w-20 lg:w-64 bg-black/30 border-r border-white/5 flex flex-col z-50 transition-all">
+        <div class="p-8">
+            <div class="flex items-center gap-3">
+                <div class="bg-orange-600 p-2 rounded-lg">
+                    <i class="fa-solid fa-play text-white"></i>
+                </div>
+                <span class="hidden lg:block font-black text-xl tracking-tight uppercase">VLC<span class="text-orange-500">Player</span></span>
+            </div>
+        </div>
+
+        <div class="flex-grow overflow-y-auto custom-scroll px-4 space-y-1">
+            <div onclick="filterCategory('all')" class="sidebar-item active p-4 rounded-xl cursor-pointer flex items-center gap-4 text-zinc-400 hover:text-white transition-all">
+                <i class="fa-solid fa-layer-group text-lg"></i>
+                <span class="hidden lg:block text-sm font-bold">Tüm Yayınlar</span>
+            </div>
+            
+            <div class="pt-6 pb-2 px-4 text-[10px] font-bold text-zinc-600 uppercase tracking-widest hidden lg:block">Kategoriler</div>
+            
+            <div onclick="filterCategory('live')" class="sidebar-item p-4 rounded-xl cursor-pointer flex items-center gap-4 text-zinc-400 hover:text-white transition-all">
+                <i class="fa-solid fa-satellite-dish"></i>
+                <span class="hidden lg:block text-sm font-medium">Canlı TV Kanalı</span>
+            </div>
+            <div onclick="filterCategory('movie')" class="sidebar-item p-4 rounded-xl cursor-pointer flex items-center gap-4 text-zinc-400 hover:text-white transition-all">
+                <i class="fa-solid fa-film"></i>
+                <span class="hidden lg:block text-sm font-medium">Film Arşivi</span>
+            </div>
+            <div onclick="filterCategory('series')" class="sidebar-item p-4 rounded-xl cursor-pointer flex items-center gap-4 text-zinc-400 hover:text-white transition-all">
+                <i class="fa-solid fa-tv"></i>
+                <span class="hidden lg:block text-sm font-medium">Diziler</span>
+            </div>
+
+            <!-- Kalıcı M3U Dosya Listesi -->
+            <div id="m3u-files-section" class="hidden">
+                <div class="pt-6 pb-2 px-4 text-[10px] font-bold text-zinc-600 uppercase tracking-widest hidden lg:block italic text-orange-500/80">Dosyalarım</div>
+                <div id="m3u-list-container"></div>
+            </div>
+        </div>
+
+        <div class="p-6 space-y-2 border-t border-white/5 bg-black/20">
+            <button onclick="toggleAddModal()" class="w-full bg-orange-600 hover:bg-orange-500 py-3 rounded-xl text-xs font-bold transition-all shadow-lg shadow-orange-900/20">
+                <i class="fa-solid fa-plus lg:mr-2"></i> <span class="hidden lg:inline">Tekil Ekle</span>
+            </button>
+            <label class="w-full bg-zinc-800 hover:bg-zinc-700 py-3 rounded-xl text-xs font-bold transition-all flex items-center justify-center cursor-pointer">
+                <i class="fa-solid fa-file-import lg:mr-2"></i> <span class="hidden lg:inline">M3U Yükle</span>
+                <input type="file" id="m3u-input" accept=".m3u,.m3u8" class="hidden" onchange="handleM3UFile(this)">
+            </label>
+            <button onclick="clearAll()" class="w-full text-zinc-600 hover:text-red-500 py-2 text-[10px] font-bold transition-all uppercase">
+                Tüm Verileri Temizle
+            </button>
+        </div>
+    </aside>
+
+    <main class="flex-grow relative flex flex-col overflow-hidden">
+        <header id="main-header" class="h-20 px-8 flex items-center justify-between border-b border-white/5 bg-black/10">
+            <div class="flex items-center gap-4 w-1/3">
+                <i class="fa-solid fa-magnifying-glass text-zinc-500"></i>
+                <input type="text" id="search-input" oninput="renderChannels()" placeholder="İçeriklerde ara..." class="bg-transparent border-none outline-none text-sm w-full text-zinc-300">
+            </div>
+            <div class="flex items-center gap-4">
+                <div class="text-right hidden sm:block">
+                    <p class="text-[10px] text-zinc-500 font-bold uppercase tracking-widest">Sistem Durumu</p>
+                    <p class="text-xs text-green-500 font-medium">Bağlantı Hazır</p>
+                </div>
+            </div>
+        </header>
+
+        <div class="flex-grow overflow-y-auto custom-scroll p-8 bg-gradient-to-b from-transparent to-black/20">
+            
+            <div id="player-container" class="hidden mb-12">
+                <div id="video-wrapper" class="max-w-5xl mx-auto rounded-3xl overflow-hidden bg-black video-glow border border-white/10 relative group transition-all duration-300">
+                    
+                    <div id="video-error-overlay" class="absolute inset-0 z-[60] bg-zinc-900/90 hidden flex-col items-center justify-center p-6 text-center error-animation">
+                        <div class="w-20 h-20 bg-red-600/20 rounded-full flex items-center justify-center mb-6">
+                            <i class="fa-solid fa-triangle-exclamation text-red-500 text-3xl"></i>
+                        </div>
+                        <h4 class="text-2xl font-bold text-white mb-2 italic uppercase">Yayın Hatası</h4>
+                        <p id="error-message" class="text-zinc-400 text-sm max-w-sm leading-relaxed mb-8">Kanal şu anda kullanılamıyor.</p>
+                        <button onclick="retryCurrentChannel()" class="bg-white/10 hover:bg-white/20 px-8 py-3 rounded-2xl text-xs font-black uppercase tracking-widest transition-all">
+                            Tekrar Dene
+                        </button>
+                    </div>
+
+                    <video id="main-video" class="w-full h-full aspect-video" ondblclick="toggleCinemaMode()"></video>
+                    
+                    <div class="absolute inset-0 bg-gradient-to-t from-black/80 via-transparent to-transparent opacity-0 group-hover:opacity-100 transition-opacity duration-300 flex flex-col justify-end p-6 z-10">
+                        <div class="progress-container w-full bg-white/20 rounded-full mb-4 relative" id="progress-area">
+                            <div class="progress-bar-inner rounded-full" id="progress-bar">
+                                <div class="progress-handle"></div>
+                            </div>
+                        </div>
+
+                        <div class="flex items-center justify-between">
+                            <div class="flex items-center gap-6 text-white">
+                                <button onclick="togglePlay()" class="text-xl hover:text-orange-500 transition-colors">
+                                    <i id="play-icon" class="fa-solid fa-play"></i>
+                                </button>
+                                <div class="text-xs font-medium space-x-1">
+                                    <span id="current-time">0:00</span>
+                                    <span class="text-zinc-500">/</span>
+                                    <span id="duration">0:00</span>
+                                </div>
+                                <div class="flex items-center gap-3 group/vol">
+                                    <i class="fa-solid fa-volume-high text-sm text-zinc-400"></i>
+                                    <input type="range" id="volume-slider" min="0" max="1" step="0.1" value="1" class="w-20 accent-orange-500 h-1 rounded-full cursor-pointer">
+                                </div>
+                            </div>
+
+                            <div class="flex items-center gap-3">
+                                <button onclick="toggleCinemaMode()" id="fs-btn" class="bg-white/10 backdrop-blur-md p-2 px-3 rounded-lg hover:bg-orange-600 transition-all text-white text-sm">
+                                    <i class="fa-solid fa-expand mr-2"></i> Tam Ekran
+                                </button>
+                                <button onclick="closePlayer()" class="bg-red-600/20 p-2 px-3 rounded-lg hover:bg-red-600 transition-all text-red-500 hover:text-white text-sm">
+                                    <i class="fa-solid fa-xmark"></i>
+                                </button>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <div id="player-info" class="max-w-5xl mx-auto mt-4 px-2 transition-opacity">
+                    <div class="flex items-center gap-4">
+                         <div id="now-playing-logo" class="w-12 h-12 bg-white/10 rounded-lg hidden items-center justify-center p-1">
+                            <img src="" class="max-w-full max-height-full object-contain">
+                         </div>
+                         <div>
+                            <h3 id="now-playing" class="text-xl font-bold text-white">Oynatılıyor...</h3>
+                            <p id="now-playing-cat" class="text-xs text-orange-500 uppercase font-black tracking-widest mt-1">Canlı Yayın</p>
+                         </div>
+                    </div>
+                </div>
+            </div>
+
+            <div class="flex justify-between items-end mb-8">
+                <div>
+                    <h2 id="category-title" class="text-4xl font-black tracking-tighter uppercase italic text-white">Medya Paneli</h2>
+                    <div class="flex items-center gap-2 mt-2">
+                        <span class="w-2 h-2 bg-orange-600 rounded-full animate-pulse"></span>
+                        <p class="text-zinc-500 text-[10px] font-bold uppercase tracking-widest"><span id="count">0</span> Kayıtlı Medya</p>
+                    </div>
+                </div>
+            </div>
+
+            <div id="channel-grid" class="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-6"></div>
+        </div>
+    </main>
+
+    <div id="add-modal" class="fixed inset-0 bg-black/90 backdrop-blur-xl z-[2000] hidden items-center justify-center p-6">
+        <div class="bg-zinc-900 border border-white/10 w-full max-w-md rounded-[2.5rem] p-10 shadow-2xl">
+            <div class="flex items-center gap-3 mb-8">
+                <div class="bg-orange-600/20 p-3 rounded-2xl">
+                    <i class="fa-solid fa-link text-orange-500 text-xl"></i>
+                </div>
+                <h2 class="text-2xl font-black italic uppercase text-white">Yeni Yayın</h2>
+            </div>
+            
+            <div class="space-y-4">
+                <div class="space-y-1">
+                    <label class="text-[10px] font-bold text-zinc-500 uppercase ml-2">İçerik Başlığı</label>
+                    <input type="text" id="in-name" placeholder="Örn: TRT Spor HD" class="w-full bg-black/40 border border-white/5 p-4 rounded-2xl outline-none focus:border-orange-500/50 transition-all text-sm text-white">
+                </div>
+                
+                <div class="space-y-1">
+                    <label class="text-[10px] font-bold text-zinc-500 uppercase ml-2">Akış URL (M3U8 / MP4)</label>
+                    <input type="text" id="in-url" placeholder="http://.../playlist.m3u8" class="w-full bg-black/40 border border-white/5 p-4 rounded-2xl outline-none focus:border-orange-500/50 transition-all text-sm text-white">
+                </div>
+
+                <div class="space-y-1">
+                    <label class="text-[10px] font-bold text-zinc-500 uppercase ml-2">Logo URL (Opsiyonel)</label>
+                    <input type="text" id="in-logo" placeholder="https://.../logo.png" class="w-full bg-black/40 border border-white/5 p-4 rounded-2xl outline-none focus:border-orange-500/50 transition-all text-sm text-white">
+                </div>
+
+                <div class="space-y-1">
+                    <label class="text-[10px] font-bold text-zinc-500 uppercase ml-2">Kategori</label>
+                    <select id="in-cat" class="w-full bg-black/40 border border-white/5 p-4 rounded-2xl outline-none text-sm appearance-none text-white">
+                        <option value="live">Canlı TV</option>
+                        <option value="movie">Film</option>
+                        <option value="series">Dizi</option>
+                    </select>
+                </div>
+
+                <div class="pt-4 flex flex-col gap-3">
+                    <button onclick="saveSource()" class="w-full bg-orange-600 py-4 rounded-2xl font-black text-sm tracking-widest shadow-lg shadow-orange-600/20 hover:bg-orange-500 transition-all uppercase text-white">Listeye Ekle</button>
+                    <button onclick="toggleAddModal()" class="w-full text-zinc-500 text-[10px] font-black uppercase tracking-widest py-2 hover:text-white transition-colors">Vazgeç</button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        let channels = JSON.parse(localStorage.getItem('vlc_pure_v2')) || [];
+        // Dosya isimlerini kalıcı olarak saklamak için yeni bir array
+        let registeredFiles = JSON.parse(localStorage.getItem('vlc_files_v2')) || [];
+        
+        let currentFilter = 'all'; 
+        let currentPlayingChannel = null;
+        
+        const video = document.getElementById('main-video');
+        const videoWrapper = document.getElementById('video-wrapper');
+        const progressArea = document.getElementById('progress-area');
+        const progressBar = document.getElementById('progress-bar');
+        const volumeSlider = document.getElementById('volume-slider');
+        const playIcon = document.getElementById('play-icon');
+        const errorOverlay = document.getElementById('video-error-overlay');
+        const errorMsg = document.getElementById('error-message');
+        
+        let hls = null;
+        let isCinemaMode = false;
+
+        function updateM3USidebar() {
+            const container = document.getElementById('m3u-list-container');
+            const section = document.getElementById('m3u-files-section');
+            
+            // Mevcut kanallardaki dosyalar + önceden kaydedilmiş dosyaların birleşimi
+            const currentChannelsFiles = new Set(channels.map(ch => ch.sourceFile).filter(f => f));
+            registeredFiles.forEach(f => currentChannelsFiles.add(f));
+            
+            const files = Array.from(currentChannelsFiles).sort();
+
+            if(files.length === 0) {
+                section.classList.add('hidden');
+                return;
+            }
+
+            section.classList.remove('hidden');
+            container.innerHTML = '';
+
+            files.forEach(fileName => {
+                const div = document.createElement('div');
+                div.className = `sidebar-item p-4 rounded-xl cursor-pointer flex items-center gap-4 text-zinc-400 hover:text-white transition-all ${currentFilter === fileName ? 'active' : ''}`;
+                div.onclick = () => filterCategory(fileName);
+                div.innerHTML = `
+                    <i class="fa-solid fa-file-lines"></i>
+                    <span class="hidden lg:block text-sm font-medium truncate">${fileName}</span>
+                `;
+                container.appendChild(div);
+            });
+        }
+
+        function toggleCinemaMode() {
+            isCinemaMode = !isCinemaMode;
+            const btn = document.getElementById('fs-btn');
+            if (isCinemaMode) {
+                videoWrapper.classList.add('cinema-mode');
+                btn.innerHTML = '<i class="fa-solid fa-compress mr-2"></i> Küçült';
+                document.getElementById('player-info').style.opacity = '0';
+            } else {
+                videoWrapper.classList.remove('cinema-mode');
+                btn.innerHTML = '<i class="fa-solid fa-expand mr-2"></i> Tam Ekran';
+                document.getElementById('player-info').style.opacity = '1';
+            }
+        }
+
+        function togglePlay() {
+            if (video.paused) {
+                video.play().catch(e => console.log("Play interrupted"));
+                playIcon.className = "fa-solid fa-pause";
+            } else {
+                video.pause();
+                playIcon.className = "fa-solid fa-play";
+            }
+        }
+
+        video.ontimeupdate = () => {
+            const perc = (video.currentTime / video.duration) * 100;
+            progressBar.style.width = (perc || 0) + "%";
+            document.getElementById('current-time').innerText = formatTime(video.currentTime);
+            document.getElementById('duration').innerText = isNaN(video.duration) || video.duration === Infinity ? "Canlı" : formatTime(video.duration);
+        };
+
+        video.onerror = () => {
+            if (video.src) showVideoError("Video akışı yüklenemedi.");
+        };
+
+        function showVideoError(msg) {
+            errorMsg.innerText = msg;
+            errorOverlay.classList.remove('hidden');
+            errorOverlay.classList.add('flex');
+            playIcon.className = "fa-solid fa-play";
+        }
+
+        function hideVideoError() {
+            errorOverlay.classList.add('hidden');
+            errorOverlay.classList.remove('flex');
+        }
+
+        function retryCurrentChannel() {
+            if (currentPlayingChannel) play(currentPlayingChannel);
+        }
+
+        progressArea.onclick = (e) => {
+            if (isNaN(video.duration) || video.duration === Infinity) return;
+            const rect = progressArea.getBoundingClientRect();
+            const pos = (e.clientX - rect.left) / rect.width;
+            video.currentTime = pos * video.duration;
+        };
+
+        volumeSlider.oninput = (e) => {
+            video.volume = e.target.value;
+        };
+
+        function formatTime(seconds) {
+            const h = Math.floor(seconds / 3600);
+            const m = Math.floor((seconds % 3600) / 60);
+            const s = Math.floor(seconds % 60);
+            return (h > 0 ? h + ":" : "") + (m < 10 && h > 0 ? "0" : "") + m + ":" + (s < 10 ? "0" : "") + s;
+        }
+
+        function toggleAddModal() {
+            const m = document.getElementById('add-modal');
+            m.classList.toggle('hidden');
+            m.classList.toggle('flex');
+        }
+
+        function filterCategory(cat) {
+            currentFilter = cat;
+            document.querySelectorAll('.sidebar-item').forEach(el => el.classList.remove('active'));
+            updateM3USidebar(); 
+            renderChannels();
+        }
+
+        function saveSource() {
+            const name = document.getElementById('in-name').value;
+            const url = document.getElementById('in-url').value;
+            const logo = document.getElementById('in-logo').value;
+            const category = document.getElementById('in-cat').value;
+            if(!name || !url) return;
+
+            const sourceFile = "Manuel Eklenenler";
+            channels.unshift({ name, url, logo, category, sourceFile });
+            
+            if(!registeredFiles.includes(sourceFile)) {
+                registeredFiles.push(sourceFile);
+            }
+            
+            saveToLocal();
+            document.getElementById('in-name').value = '';
+            document.getElementById('in-url').value = '';
+            document.getElementById('in-logo').value = '';
+            updateM3USidebar();
+            renderChannels();
+            toggleAddModal();
+        }
+
+        function handleM3UFile(input) {
+            const file = input.files[0];
+            if (!file) return;
+            const reader = new FileReader();
+            reader.onload = function(e) {
+                parseM3U(e.target.result, file.name);
+            };
+            reader.readAsText(file);
+            input.value = ''; 
+        }
+
+        function parseM3U(content, fileName) {
+            const lines = content.split('\n');
+            const newChannels = [];
+            let currentName = "";
+            let currentLogo = "";
+
+            lines.forEach(line => {
+                line = line.trim();
+                if (line.startsWith('#EXTINF:')) {
+                    const logoMatch = line.match(/tvg-logo="([^"]+)"/);
+                    currentLogo = logoMatch ? logoMatch[1] : "";
+                    const info = line.split(',');
+                    currentName = info[info.length - 1].trim();
+                } else if (line.startsWith('http')) {
+                    let cat = "live";
+                    if(line.toLowerCase().includes("movie") || line.toLowerCase().includes("film")) cat = "movie";
+                    if(line.toLowerCase().includes("series") || line.toLowerCase().includes("dizi")) cat = "series";
+                    newChannels.push({
+                        name: currentName || "İsimsiz Kanal",
+                        url: line,
+                        logo: currentLogo,
+                        category: cat,
+                        sourceFile: fileName
+                    });
+                    currentName = ""; currentLogo = "";
+                }
+            });
+
+            if(newChannels.length > 0) {
+                channels = [...newChannels, ...channels];
+                if(!registeredFiles.includes(fileName)) registeredFiles.push(fileName);
+                saveToLocal();
+                updateM3USidebar();
+                renderChannels();
+                showToast(`${newChannels.length} yayın eklendi.`);
+            }
+        }
+
+        function saveToLocal() {
+            localStorage.setItem('vlc_pure_v2', JSON.stringify(channels));
+            localStorage.setItem('vlc_files_v2', JSON.stringify(registeredFiles));
+        }
+
+        function clearAll() {
+            if(confirm('Tüm veriler (kanallar ve kayıtlı dosya isimleri) silinecek. Emin misiniz?')) {
+                channels = [];
+                registeredFiles = [];
+                saveToLocal();
+                updateM3USidebar();
+                renderChannels();
+            }
+        }
+
+        function renderChannels() {
+            const grid = document.getElementById('channel-grid');
+            const search = document.getElementById('search-input').value.toLowerCase();
+            const categoryTitle = document.getElementById('category-title');
+            grid.innerHTML = '';
+            
+            let filtered = channels.filter(c => c.name.toLowerCase().includes(search));
+            
+            if(currentFilter === 'all') {
+                categoryTitle.innerText = "Tüm Yayınlar";
+            } else if(['live', 'movie', 'series'].includes(currentFilter)) {
+                filtered = filtered.filter(c => c.category === currentFilter);
+                categoryTitle.innerText = currentFilter === 'live' ? "Canlı Kanallar" : (currentFilter === 'movie' ? "Film Arşivi" : "Diziler");
+            } else {
+                filtered = filtered.filter(c => c.sourceFile === currentFilter);
+                categoryTitle.innerText = currentFilter;
+            }
+
+            document.getElementById('count').innerText = filtered.length;
+
+            if(filtered.length === 0) {
+                grid.innerHTML = `<div class="col-span-full py-20 text-center text-zinc-600 font-bold uppercase tracking-tighter italic">Bu kategoride içerik bulunamadı</div>`;
+            }
+
+            filtered.forEach((ch) => {
+                const realIndex = channels.indexOf(ch);
+                const div = document.createElement('div');
+                div.className = "channel-card bg-white/5 border border-white/5 p-5 rounded-[2rem] cursor-pointer transition-all group relative";
+                div.onclick = () => play(ch);
+                
+                let catName = ch.category === 'live' ? 'Canlı' : (ch.category === 'movie' ? 'Film' : 'Dizi');
+                const mediaContent = ch.logo 
+                    ? `<img src="${ch.logo}" onerror="this.style.display='none'; this.nextElementSibling.style.display='block'" class="w-full h-full object-contain p-4 transition-transform group-hover:scale-110"><i class="fa-solid fa-play text-zinc-800 text-4xl hidden group-hover:text-orange-600"></i>`
+                    : `<i class="fa-solid fa-play text-zinc-800 text-4xl group-hover:text-orange-600 transition-colors"></i>`;
+
+                div.innerHTML = `
+                    <div class="aspect-video bg-black/40 rounded-2xl mb-4 flex items-center justify-center border border-white/5 overflow-hidden logo-container">
+                        ${mediaContent}
+                    </div>
+                    <div class="px-1">
+                        <div class="text-[10px] font-black text-orange-500 uppercase tracking-widest mb-1">${catName}</div>
+                        <div class="font-bold text-sm text-zinc-200 truncate pr-6">${ch.name}</div>
+                        <div class="text-[9px] text-zinc-600 truncate mt-1 italic">${ch.sourceFile}</div>
+                    </div>
+                    <button onclick="event.stopPropagation(); deleteCh(${realIndex})" class="absolute top-4 right-4 text-zinc-700 hover:text-red-500 p-2 opacity-0 group-hover:opacity-100 transition-all">
+                        <i class="fa-solid fa-trash-can text-xs"></i>
+                    </button>
+                `;
+                grid.appendChild(div);
+            });
+        }
+
+        function play(ch) {
+            hideVideoError();
+            currentPlayingChannel = ch;
+            document.getElementById('player-container').classList.remove('hidden');
+            document.getElementById('now-playing').innerText = ch.name;
+            document.getElementById('now-playing-cat').innerText = ch.category === 'live' ? 'CANLI YAYIN' : 'VOD İÇERİK';
+            
+            const playerLogoCont = document.getElementById('now-playing-logo');
+            if(ch.logo) {
+                playerLogoCont.classList.remove('hidden');
+                playerLogoCont.classList.add('flex');
+                playerLogoCont.querySelector('img').src = ch.logo;
+            } else {
+                playerLogoCont.classList.add('hidden');
+            }
+
+            if(hls) hls.destroy();
+            if(ch.url.includes('.m3u8')) {
+                if(Hls.isSupported()) {
+                    hls = new Hls();
+                    hls.loadSource(ch.url);
+                    hls.attachMedia(video);
+                    hls.on(Hls.Events.MANIFEST_PARSED, () => video.play().catch(e => {}));
+                } else if (video.canPlayType('application/vnd.apple.mpegurl')) {
+                    video.src = ch.url;
+                    video.play();
+                }
+            } else {
+                video.src = ch.url;
+                video.play();
+            }
+            playIcon.className = "fa-solid fa-pause";
+            window.scrollTo({top: 0, behavior: 'smooth'});
+        }
+
+        function deleteCh(index) {
+            channels.splice(index, 1);
+            saveToLocal();
+            // Sidebar'ı güncellemiyoruz çünkü dosya isimlerinin kalmasını istiyoruz
+            renderChannels();
+        }
+
+        function closePlayer() {
+            if(isCinemaMode) toggleCinemaMode();
+            document.getElementById('player-container').classList.add('hidden');
+            video.pause();
+            video.src = "";
+            currentPlayingChannel = null;
+            hideVideoError();
+        }
+
+        function showToast(msg) {
+            const toast = document.createElement('div');
+            toast.className = "fixed bottom-10 left-1/2 -translate-x-1/2 bg-orange-600 text-white px-6 py-3 rounded-full font-bold shadow-2xl z-[10001] animate-bounce";
+            toast.innerText = msg;
+            document.body.appendChild(toast);
+            setTimeout(() => toast.remove(), 3000);
+        }
+
+        updateM3USidebar();
+        renderChannels();
+    </script>
+</body>
+</html>
